@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "app": "wallabag",
+  "profile": "product-research-read-it-later",
+  "credentials": {
+    "username": "wallabag",
+    "password": "wallabag"
+  },
+  "stable_counts": {
+    "entries_total": 12,
+    "unread_entries": 7,
+    "archived_entries": 5,
+    "starred_entries": 3,
+    "annotations": 3,
+    "tags": 16
+  },
+  "requirements": {
+    "mixed-entry-states": {
+      "status": "present",
+      "evidence": "Seed creates unread, archived, and starred entries, including archived starred entry 'Archive: Omnivore export cleanup guide'."
+    },
+    "tag-filtering": {
+      "status": "present",
+      "evidence": "Seed creates tags including read-it-later, migration, privacy, kobo, research, and product, assigned to visible entries."
+    },
+    "annotations-view": {
+      "status": "present",
+      "evidence": "Seed creates 3 annotations on entries 'Quarterly product research briefing', 'Kobo reading workflow for saved articles', and 'Archive: Omnivore export cleanup guide'."
+    },
+    "searchable-realistic-titles": {
+      "status": "present",
+      "evidence": "Seed creates stable article titles such as 'Pocket migration field notes' and 'Self-hosted analytics tools comparison'."
+    }
+  }
+}

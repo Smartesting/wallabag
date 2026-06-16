@@ -1,0 +1,8 @@
+# Tester-env overlay for wallabag upstream compose.yaml.
+# Overrides port binding so parallel runs don't collide.
+# Used by: ./tester-env deploy --port <port>
+
+services:
+    php:
+        ports:
+            - "${PORT:-8000}:8000"

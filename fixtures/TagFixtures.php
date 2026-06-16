@@ -25,6 +25,8 @@ class TagFixtures extends Fixture
             'tag-review' => 'review',
             'tag-howto' => 'howto',
             'tag-news' => 'news',
+            'tag-research' => 'research',
+            'tag-product' => 'product',
         ];
 
         foreach ($tags as $reference => $label) {

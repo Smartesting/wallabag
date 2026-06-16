@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RUN_ID="default"
+PORT="${PORT:-8000}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+refresh_names() {
+    local suffix=""
+    if [[ "${RUN_ID}" != "default" ]]; then
+        suffix="-${RUN_ID}"
+    fi
+    COMPOSE_PROJECT="tester-env-wallabag${suffix}"
+    # IMAGE_TAG set by scripts/rl-env to a content-addressed tag so identical
+    # (baseline, patch-set) combos share an image. Manual invocations get :dev.
+    IMAGE_NAME="${IMAGE_TAG:-tester-env-wallabag:dev}"
+}
+
+BASE_URL="http://localhost:${PORT}"
+USERNAME="wallabag"
+PASSWORD="wallabag"
+# Exported so docker-compose.tester-env.yml can substitute ${PORT}
+export PORT
+
+compose() {
+    docker compose -p "${COMPOSE_PROJECT}" \
+        -f "${SCRIPT_DIR}/compose.yaml" \
+        -f "${SCRIPT_DIR}/docker-compose.tester-env.yml" \
+        "$@"
+}
+
+ensure_env() {
+    if [[ ! -f "${SCRIPT_DIR}/docker/php/env" ]]; then
+        echo "==> Creating docker/php/env..."
+        cat >"${SCRIPT_DIR}/docker/php/env" <<'EOF'
+# Docker-specific overrides layered on top of the repo root .env defaults.
+REDIS_URL=redis://redis:6379
+PHP_SESSION_SAVE_PATH=redis://redis:6379?database=2
+PHP_SESSION_HANDLER=redis
+TRUSTED_PROXIES=0.0.0.0/0
+EOF
+    fi
+}
+
+wait_for_http() {
+    echo "==> Waiting for wallabag at ${BASE_URL}..."
+    for _ in $(seq 1 60); do
+        if curl -fsS -o /dev/null "${BASE_URL}/login" 2>/dev/null; then
+            echo "==> wallabag is responding."
+            return 0
+        fi
+        sleep 2
+    done
+    echo "wallabag did not become ready at ${BASE_URL}" >&2
+    return 1
+}
+
+sql_scalar() {
+    compose exec -T -u www-data php php -r '$db = new PDO("sqlite:/var/www/html/data/db/wallabag.sqlite"); echo $db->query($argv[1])->fetchColumn();' "$1"
+}
+
+expect_sql() {
+    local label="$1"
+    local query="$2"
+    local expected="$3"
+    local actual
+    actual="$(sql_scalar "${query}")"
+    if [[ "${actual}" != "${expected}" ]]; then
+        echo "${label}: expected ${expected}, got ${actual}" >&2
+        return 1
+    fi
+    echo "==> ${label}: ${actual}"
+}
+
+install_deps() {
+    # Install composer dependencies if vendor/autoload.php doesn't exist
+    if [[ ! -f "${SCRIPT_DIR}/vendor/autoload.php" ]]; then
+        echo "==> Running composer install..."
+        compose run --rm -u www-data php composer install --no-interaction --prefer-dist
+    else
+        echo "==> Composer dependencies already installed."
+    fi
+
+    # Install yarn dependencies and build assets if needed
+    if [[ ! -d "${SCRIPT_DIR}/node_modules" ]]; then
+        echo "==> Running yarn install..."
+        compose run --rm -u www-data php yarn install --frozen-lockfile
+    else
+        echo "==> Yarn dependencies already installed."
+    fi
+
+    echo "==> Building frontend assets..."
+    compose run --rm -u www-data php yarn build:dev
+}
+
+cmd_deploy() {
+    local ref="${1:-}"
+    if [[ -n "${ref}" ]]; then
+        echo "==> Checking out ref: ${ref}"
+        git -C "${SCRIPT_DIR}" checkout "${ref}"
+        echo "==> Source now at: $(git -C "${SCRIPT_DIR}" rev-parse --short HEAD)"
+    fi
+
+    ensure_env
+
+    echo "==> Building wallabag image..."
+    compose build php
+
+    # Install deps first (php server crashes without vendor/)
+    # Only need redis running for deps; startup order matters
+    echo "==> Starting redis..."
+    compose up -d redis
+
+    install_deps
+
+    echo "==> Starting wallabag on ${BASE_URL}..."
+    compose up -d --force-recreate
+
+    echo "==> Running wallabag:install --reset..."
+    compose exec -T -u www-data php bin/console wallabag:install --reset --no-interaction --env=dev
+
+    wait_for_http
+
+    echo "==> Deploy complete. Credentials: ${USERNAME} / ${PASSWORD}"
+}
+
+cmd_seed() {
+    echo "==> Recreating deterministic wallabag seed data..."
+    compose restart php
+    compose exec -T -u www-data php bin/console wallabag:install --reset --no-interaction --env=dev
+    wait_for_http
+    echo "==> Seed complete: 12 entries, 7 unread, 5 archived, 3 starred, 3 annotations, 16 tags."
+}
+
+cmd_verify() {
+    echo "==> Verifying wallabag is running..."
+    if ! curl -fsS -o /dev/null "${BASE_URL}/login"; then
+        echo "wallabag login page not reachable at ${BASE_URL}" >&2
+        return 1
+    fi
+    echo "==> Verifying admin user list..."
+    compose exec -T -u www-data php bin/console wallabag:user:list --env=dev 2>/dev/null | grep -q "${USERNAME}" || {
+        echo "Admin user ${USERNAME} not found" >&2
+        return 1
+    }
+    echo "==> Verifying deterministic seed profile..."
+    expect_sql "entries total" "SELECT COUNT(*) FROM wallabag_entry" "12"
+    expect_sql "unread entries" "SELECT COUNT(*) FROM wallabag_entry WHERE is_archived = 0" "7"
+    expect_sql "archived entries" "SELECT COUNT(*) FROM wallabag_entry WHERE is_archived = 1" "5"
+    expect_sql "starred entries" "SELECT COUNT(*) FROM wallabag_entry WHERE is_starred = 1" "3"
+    expect_sql "annotations" "SELECT COUNT(*) FROM wallabag_annotation" "3"
+    expect_sql "tags" "SELECT COUNT(*) FROM wallabag_tag" "16"
+    expect_sql "seed title present" "SELECT COUNT(*) FROM wallabag_entry WHERE title = 'Quarterly product research briefing'" "1"
+    expect_sql "archived starred entry present" "SELECT COUNT(*) FROM wallabag_entry WHERE title = 'Archive: Omnivore export cleanup guide' AND is_archived = 1 AND is_starred = 1" "1"
+    echo "==> Verify passed. wallabag is running at ${BASE_URL}/"
+    echo "    Credentials: ${USERNAME} / ${PASSWORD}"
+}
+
+cmd_reset() {
+    echo "==> Stopping wallabag compose project ${COMPOSE_PROJECT}..."
+    compose down -v --remove-orphans 2>/dev/null || true
+    echo "==> Reset complete."
+}
+
+cmd_stop() {
+    echo "==> Stopping wallabag compose project ${COMPOSE_PROJECT}..."
+    compose stop
+}
+
+cmd_logs() {
+    compose logs -f --tail=200
+}
+
+cmd_status() {
+    echo "==> Compose status:"
+    compose ps 2>/dev/null || echo "Project not running."
+    echo ""
+    if curl -fsS -o /dev/null "${BASE_URL}/login" 2>/dev/null; then
+        echo "URL: ${BASE_URL}/ (responding)"
+    else
+        echo "URL: ${BASE_URL}/ (not responding)"
+    fi
+    echo "Credentials: ${USERNAME} / ${PASSWORD}"
+}
+
+cmd_help() {
+    cat <<EOF
+wallabag tester-env CLI
+
+Usage: ./tester-env <command> [--ref <git-ref>] [--port <host-port>] [--run-id <id>]
+
+Commands:
+  deploy    Build from source, install deps, create DB, start app
+  seed      Recreate deterministic entries, tags, and annotations
+  verify    Check reachability, admin user, and deterministic seed counts
+  reset     Stop containers and remove volumes (clean slate)
+  stop      Stop containers without deleting volumes
+  logs      Follow compose logs
+  status    Show compose status, URL, and credentials
+  help      Show this help
+
+Options:
+  --ref <git-ref>   Git ref to checkout before deploy (not needed in rl-env runs)
+  --port <port>     Host port (default: 8000)
+  --run-id <id>     Isolate compose project for parallel runs (default: default)
+
+Environment:
+  IMAGE_TAG        Docker image tag for wallabag (default: tester-env-wallabag:dev)
+  COMPOSE_PROJECT   Compose project name (default: tester-env-wallabag or tester-env-wallabag-<run-id>)
+  PORT              Host port (default: 8000)
+
+Typical workflow:
+  ./tester-env deploy
+  ./tester-env seed
+  ./tester-env verify
+  ./tester-env reset
+
+Scenario workflow:
+  ./tester-env deploy --run-id run-001 --port 8000
+  ./tester-env verify --run-id run-001
+  ./tester-env reset --run-id run-001
+
+Credentials: ${USERNAME} / ${PASSWORD}
+EOF
+}
+
+main() {
+    local cmd="${1:-help}"
+    shift || true
+    local ref=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --ref)
+                ref="${2:?--ref requires a value}"
+                shift 2
+                ;;
+            --port)
+                PORT="${2:?--port requires a value}"
+                BASE_URL="http://localhost:${PORT}"
+                shift 2
+                ;;
+            --run-id)
+                RUN_ID="${2:?--run-id requires a value}"
+                shift 2
+                ;;
+            --help|-h)
+                cmd_help
+                exit 0
+                ;;
+            *)
+                echo "Unknown option: $1" >&2
+                cmd_help
+                exit 1
+                ;;
+        esac
+    done
+
+    refresh_names
+
+    case "${cmd}" in
+        deploy) cmd_deploy "${ref}" ;;
+        seed) cmd_seed ;;
+        verify) cmd_verify ;;
+        reset) cmd_reset ;;
+        stop) cmd_stop ;;
+        logs) cmd_logs ;;
+        status) cmd_status ;;
+        help|--help|-h) cmd_help ;;
+        *)
+            echo "Unknown command: ${cmd}" >&2
+            cmd_help
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"

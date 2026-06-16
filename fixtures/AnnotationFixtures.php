@@ -17,8 +17,8 @@ class AnnotationFixtures extends Fixture implements DependentFixtureInterface
 
         $annotation1 = new Annotation($user);
         $annotation1->setEntry($this->getReference('entry-0', Entry::class));
-        $annotation1->setText('Very impressive!!');
-        $annotation1->setQuote('That is about 2.69 a day!');
+        $annotation1->setText('Use this for the Q2 planning scenario.');
+        $annotation1->setQuote('Quarterly product research briefing');
         $annotation1->setRanges([[
             'start' => '/p[1]',
             'startOffset' => '173',
@@ -30,8 +30,8 @@ class AnnotationFixtures extends Fixture implements DependentFixtureInterface
 
         $annotation2 = new Annotation($user);
         $annotation2->setEntry($this->getReference('entry-2', Entry::class));
-        $annotation2->setText('Un bel âge ! Bravo !');
-        $annotation2->setQuote('J’ai eu 40 ans.');
+        $annotation2->setText('Check whether this still works on the office Kobo.');
+        $annotation2->setQuote('Kobo reading workflow for saved articles');
         $annotation2->setRanges([[
             'start' => '/main[1]/article[1]/ul[1]/li[1]',
             'startOffset' => '0',
@@ -42,9 +42,9 @@ class AnnotationFixtures extends Fixture implements DependentFixtureInterface
         $manager->persist($annotation2);
 
         $annotation3 = new Annotation($user);
-        $annotation3->setEntry($this->getReference('entry-5', Entry::class));
-        $annotation3->setText('It\'s wallabag, not Wallabag!');
-        $annotation3->setQuote('Wallabag');
+        $annotation3->setEntry($this->getReference('entry-8', Entry::class));
+        $annotation3->setText('Archived but still useful for migration tests.');
+        $annotation3->setQuote('Archive: Omnivore export cleanup guide');
         $annotation3->setRanges([[
             'start' => '/h2[1]',
             'startOffset' => '0',

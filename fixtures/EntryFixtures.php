@@ -6,67 +6,58 @@ use Doctrine\Bundle\FixturesBundle\Fixture;
 use Doctrine\Common\DataFixtures\DependentFixtureInterface;
 use Doctrine\Persistence\ObjectManager;
 use Wallabag\Entity\Entry;
+use Wallabag\Entity\Tag;
 use Wallabag\Entity\User;
-use Wallabag\Helper\ContentProxy;
 
 class EntryFixtures extends Fixture implements DependentFixtureInterface
 {
-    private const URLS = [
-        'https://blog.narf.ssji.net/2025/01/17/manually-sending-document-contents-to-wallabag/',
-        'https://nicolas.loeuillet.org/billets/2025/01/22/wallabagit-a-8-ans-merci-omnivore/',
-        'https://nicolas.loeuillet.org/billets/2025/01/28/que-sest-il-passe-en-2024/',
-        'https://qmacro.org/blog/posts/2025/03/10/migrating-github-issue-based-url-bookmarks-to-wallabag/',
-        'https://datanalytics.com/2025/05/08/wallabag/',
-        'https://isedu.top/index.php/archives/300/',
-        'https://www.justgeek.fr/alternatives-pocket-sauvegarde-articles-138495/',
-        'https://lecrabeinfo.net/guides/pocket-4-alternatives-a-pocket-pour-sauvegarder-vos-articles-sur-le-web/',
-        'https://www.ti-nuage.fr/blog/2025/05/de-pocket-a-wallabag/',
-        'https://www.claudiuscoenen.de/2025/05/pocket-to-wallabag-hardcore-edition/',
-        'https://planet.kde.org/matija-suklje-hook-2025-05-24-trying-out-koreader-and-wallabag-the-first-few-days-and-months/',
-        'https://www.angelaambroz.com/posts/selfhosted_read_it_later/',
-        'https://jqno.nl/post/2025/06/04/reading-blogs-on-my-kobo-ereader-via-wallabag/',
-        'https://wallabag.org/news/20250627-apero-wallabag/',
-        'https://manualdousuario.net/wallabag-alternativa-omnivore-pocket/',
-        'https://nicolas.loeuillet.org/billets/2025/07/08/rip-pocket/',
-        'https://www.blog.brightcoding.dev/2025/07/15/save-web-articles-to-read-later-the-self-host-way/',
-        'https://linuxfr.org/news/pocket-est-mort-vive-wallabag',
-        'https://justman.fr/on-the-web/fin-de-pocket-occasion-de-decouvrir-wallabag-alternative-libre',
-        'https://goodtech.info/alternative-open-source-pocket-wallabag/',
-        'https://blog.jonsdocs.org.uk/2025/07/27/switching-to-wallabag-pocket-replacement/',
-        'https://hamatti.org/posts/wallabag-i-choose-you/',
-        'https://blog.jonsdocs.org.uk/2025/08/18/more-experience-with-wallabag/',
-        'https://www.xda-developers.com/wallabag-is-the-best-self-hosted-pocket-alternative/',
-        'https://zenn.dev/ryobeam/articles/20251021-self-host-wallabag',
+    private const ENTRIES = [
+        ['Quarterly product research briefing', 'https://example.test/research/product-briefing-q2', 'research.example.test', 9, false, true, '2026-01-15 09:00:00', ['read-it-later', 'research', 'product']],
+        ['Self-hosted analytics tools comparison', 'https://example.test/ops/self-hosted-analytics', 'ops.example.test', 7, false, false, '2026-01-12 14:30:00', ['self-hosted', 'open-source', 'privacy']],
+        ['Kobo reading workflow for saved articles', 'https://example.test/reading/kobo-workflow', 'reading.example.test', 5, false, true, '2026-01-09 08:15:00', ['ereader', 'kobo', 'read-it-later']],
+        ['Privacy-first newsletter capture checklist', 'https://example.test/privacy/newsletter-capture', 'privacy.example.test', 4, false, false, '2025-12-18 16:45:00', ['privacy', 'howto']],
+        ['Open source launch plan retrospective', 'https://example.test/product/open-source-launch-retro', 'product.example.test', 11, false, false, '2025-12-05 11:20:00', ['open-source', 'news']],
+        ['Pocket migration field notes', 'https://example.test/migration/pocket-field-notes', 'migration.example.test', 6, false, false, '2025-11-21 10:10:00', ['pocket', 'migration', 'tutorial']],
+        ['Design systems reading list for winter planning', 'https://example.test/design/winter-reading-list', 'design.example.test', 13, false, false, '2025-11-03 13:00:00', ['review']],
+        ['Archive: vendor pricing page snapshot', 'https://example.test/archive/vendor-pricing', 'finance.example.test', 3, true, false, '2025-10-18 09:25:00', ['review']],
+        ['Archive: Omnivore export cleanup guide', 'https://example.test/archive/omnivore-export-cleanup', 'migration.example.test', 8, true, true, '2025-10-02 12:40:00', ['omnivore', 'migration', 'howto']],
+        ['Archive: team offsite venue notes', 'https://example.test/archive/team-offsite-venues', 'people.example.test', 2, true, false, '2025-09-14 15:35:00', ['news']],
+        ['Archive: old mobile reader bug report', 'https://example.test/archive/mobile-reader-bug', 'qa.example.test', 6, true, false, '2025-08-29 17:05:00', ['wallabag', 'review']],
+        ['Archive: RSS discovery sources from last year', 'https://example.test/archive/rss-discovery-sources', 'reading.example.test', 10, true, false, '2025-07-11 07:50:00', ['read-it-later', 'tutorial']],
     ];
-
-    // Entries archived by index (0-based)
-    private const ARCHIVED_INDICES = [5, 6, 7, 8, 9, 10, 11, 12];
-
-    // Entries starred by index (0-based)
-    private const STARRED_INDICES = [13, 16, 20];
-
-    public function __construct(
-        private readonly ContentProxy $contentProxy,
-    ) {
-    }
 
     public function load(ObjectManager $manager): void
     {
         $user = $this->getReference('dev-user', User::class);
 
-        foreach (self::URLS as $index => $url) {
+        foreach (self::ENTRIES as $index => [$title, $url, $domain, $readingTime, $archived, $starred, $createdAt, $tags]) {
             $entry = new Entry($user);
+            $date = new \DateTimeImmutable($createdAt);
 
-            $this->contentProxy->updateEntry($entry, $url);
+            $entry->setTitle($title);
+            $entry->setUrl($url);
+            $entry->setGivenUrl($url);
+            $entry->setDomainName($domain);
+            $entry->setReadingTime($readingTime);
+            $entry->setLanguage('en');
+            $entry->setMimetype('text/html');
+            $entry->setHttpStatus('200');
+            $entry->setCreatedAt($date);
+            $entry->setPublishedAt($date);
+            $entry->setContent(sprintf('<article><h1>%s</h1><p>This deterministic seed article belongs to the product research reading queue.</p><p>It gives browser scenarios stable text, tags, and state without fetching the public web.</p></article>', htmlspecialchars($title, \ENT_QUOTES)));
 
-            if (\in_array($index, self::ARCHIVED_INDICES, true)) {
+            if ($archived) {
                 $entry->setArchived(true);
-                $entry->setArchivedAt(new \DateTime());
+                $entry->setArchivedAt($date->modify('+2 days'));
             }
 
-            if (\in_array($index, self::STARRED_INDICES, true)) {
+            if ($starred) {
                 $entry->setStarred(true);
-                $entry->setStarredAt(new \DateTime());
+                $entry->setStarredAt($date->modify('+1 day'));
+            }
+
+            foreach ($tags as $tagReference) {
+                $entry->addTag($this->getReference('tag-' . $tagReference, Tag::class));
             }
 
             $manager->persist($entry);
