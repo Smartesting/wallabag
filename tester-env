@@ -93,6 +93,11 @@ install_deps() {
     compose run --rm -u www-data php yarn build:dev
 }
 
+install_without_fixtures() {
+    printf 'yes\n%s\n%s\n%s\nno\n' "${USERNAME}" "${PASSWORD}" "wallabag@wallabag.io" \
+        | compose exec -T -u www-data php bin/console wallabag:install --reset --env=dev
+}
+
 cmd_deploy() {
     local ref="${1:-}"
     if [[ -n "${ref}" ]]; then
@@ -117,7 +122,10 @@ cmd_deploy() {
     compose up -d --force-recreate
 
     echo "==> Running wallabag:install --reset..."
-    compose exec -T -u www-data php bin/console wallabag:install --reset --no-interaction --env=dev
+    install_without_fixtures
+    echo "==> Loading deterministic dev fixtures..."
+    compose exec -T -u www-data php bin/console doctrine:fixtures:load --append --no-interaction --env=dev
+    compose restart php
 
     wait_for_http
 
@@ -127,7 +135,9 @@ cmd_deploy() {
 cmd_seed() {
     echo "==> Recreating deterministic wallabag seed data..."
     compose restart php
-    compose exec -T -u www-data php bin/console wallabag:install --reset --no-interaction --env=dev
+    install_without_fixtures
+    compose exec -T -u www-data php bin/console doctrine:fixtures:load --append --no-interaction --env=dev
+    compose restart php
     wait_for_http
     echo "==> Seed complete: 12 entries, 7 unread, 5 archived, 3 starred, 3 annotations, 16 tags."
 }
